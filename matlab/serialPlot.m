@@ -1,75 +1,163 @@
-port = "COM3"; % Select the Arduino's serial port.
-arduino = serialport(port, 115200, "Timeout", 20); % Open the port at 115200 baud; wait at most 5 seconds when reading.
-configureTerminator(arduino, "LF"); % Treat a line feed as the end of each incoming line.
 
-appliedVoltage = zeros(1, 201); % Preallocate space for 51 applied-voltage values.
-sensedVoltage = zeros(1, 201); % Preallocate space for 51 measured-voltage values.
-sampleCount = 0; % Count how many complete voltage pairs have been received.
-fprintf("Reading voltage samples from %s...\n", port); % Announce that serial capture has started.
+clear; clc; close all;
 
-	
-while sampleCount < 201 % Keep reading until 51 valid pairs have been received.
-	line = strtrim(readline(arduino)); % Read one complete serial line and remove whitespace at its ends.
-	values = str2double(split(line, ",")); % Split a comma-separated line and convert its values to numbers.
+% SERIAL INITIALIZATION
+ARDUINO = serialport("COM6",115200); %%Arduino serial port and baud rate
+ARDUINO.Timeout = 60;
+configureTerminator(ARDUINO,"LF");
+pause(2);
+flush(ARDUINO);
 
-	if numel(values) == 2 && all(isfinite(values)) % Accept only lines containing exactly two valid numbers.
-		sampleCount = sampleCount + 1; % Advance to the next sample position.
-		appliedVoltage(sampleCount) = values(1); % Store the first CSV value as the applied voltage.
-		sensedVoltage(sampleCount) = values(2); % Store the second CSV value as the sensed voltage.
-		fprintf("Sample %02d: Applied = %.3f V, Sensed = %.3f V\n", sampleCount, appliedVoltage(sampleCount), sensedVoltage(sampleCount)); % Print this pair in MATLAB's Command Window.
-	end % Ignore startup and cycle-status lines that are not numeric pairs.
-end % Finish collecting after both arrays contain 51 values.
+% WAIT FOR BUTTON PRESS
+disp("Waiting for button press...");
+
+while true
+    if ARDUINO.NumBytesAvailable > 0
+        if strcmp(strtrim(readline(ARDUINO)),"START")
+            break;
+        end
+    else
+        pause(0.01);
+    end
+end
+
+% COLLECT ID VS VGS MEASUREMENTS
+disp("Collecting ID vs VGS...");
+dataVGS = zeros(0,2); %%Measured VGS and ID
+VDS_BIAS = NaN; %%First measured VDS from Arduino
+
+while true
+    line = strtrim(readline(ARDUINO));
+
+    if strcmp(line,"END_VGS")
+        break;
+    end
+
+    values = sscanf(char(line),'%f,%f,%f,%f');
+
+    if numel(values) == 4
+        dataVGS(end+1,:) = values([2,3]).';
+
+        % STORE FIRST MEASURED VDS AS BIAS
+        if isnan(VDS_BIAS)
+            VDS_BIAS = values(4);
+        end
+    end
+end
+
+% WAIT FOR SECOND SWEEP
+disp("VGS sweep complete. Waiting for VDS sweep...");
+
+while true
+    if strcmp(strtrim(readline(ARDUINO)),"START_VDS")
+        break;
+    end
+end
+
+% COLLECT ID VS VDS MEASUREMENTS
+disp("Collecting ID vs VDS...");
+dataVDS = zeros(0,2); %%Measured VDS and ID
+VGS_BIAS = NaN; %%First measured VGS from Arduino
+
+while true
+    line = strtrim(readline(ARDUINO));
+
+    if strcmp(line,"END")
+        break;
+    end
+
+    values = sscanf(char(line),'%f,%f,%f,%f');
+
+    if numel(values) == 4
+        dataVDS(end+1,:) = values([2,3]).';
+
+        % STORE FIRST MEASURED VGS AS BIAS
+        if isnan(VGS_BIAS)
+            VGS_BIAS = values(4);
+        end
+    end
+end
+
+% STORE BOTH DATA PAIRS
+VGS = dataVGS(:,1);
+ID_VGS = dataVGS(:,2);
+
+VDS = dataVDS(:,1);
+ID_VDS = dataVDS(:,2);
+
+disp("Both measurements completed.");
+disp("ID vs VGS measurements: " + length(VGS));
+disp("ID vs VDS measurements: " + length(VDS));
+
+% DISPLAY MEASURED BIAS CONDITIONS
+fprintf('ID vs VGS @ VDS = %.2f V\n',VDS_BIAS);
+fprintf('ID vs VDS @ VGS = %.2f V\n',VGS_BIAS);
+
+% CLOSE SERIAL CONNECTION
+clear ARDUINO;
+disp("Serial communication closed.");
+
+% SAVE RESULTS
+save('MOSFET_Characterization.mat', ...
+    'VGS','ID_VGS','VDS','ID_VDS', ...
+    'VDS_BIAS','VGS_BIAS');
+
+disp("Saved MOSFET_Characterization.mat in the current MATLAB folder.");
+
+% GENERATE ID VS VGS PLOT
+figure;
+plot(VGS,ID_VGS,'r.','LineWidth',1);
+grid on;
+box off;
+xlabel('V_{GS} (V)','FontSize',13,'FontWeight','bold');
+ylabel('I_D (A)','FontSize',13,'FontWeight','bold');
+title(sprintf('I_D vs V_{GS} @ V_{DS} = %.2f V',VDS_BIAS), ...
+    'FontSize',14,'FontWeight','bold');
+legend('I_D(V_{GS})','FontSize',13,'FontWeight','bold');
+xlim([0 5]);
+ylim([0 0.11]);
+
+% GENERATE ID VS VDS PLOT
+figure;
+plot(VDS,ID_VDS,'b.','LineWidth',1);
+grid on;
+box off;
+xlabel('V_{DS} (V)','FontSize',13,'FontWeight','bold');
+ylabel('I_D (A)','FontSize',13,'FontWeight','bold');
+title(sprintf('I_D vs V_{DS} @ V_{GS} = %.2f V',VGS_BIAS), ...
+    'FontSize',14,'FontWeight','bold');
+legend('I_D(V_{DS})','FontSize',13,'FontWeight','bold');
+xlim([0 10]);
+ylim([0 0.11]);
 
 
-% for i = 1:sampleCount % Loop through all the collected samples.
-% 	if sensedVoltage(i) < 0.001 || sensedVoltage(i) > 0.1
-% 		% delete the sample in both arrays if the sensed voltage is zero or greater than 0.1 V
-% 		appliedVoltage(i) = NaN; % Mark the applied voltage as NaN (
-% 		sensedVoltage(i) = NaN; % Mark the sensed voltage as NaN (not a number).
-% 	end
-% end
-clear arduino; % Close the serial connection; keep the voltage arrays in the workspace.
-fprintf("Capture complete: %d voltage pairs received.\n", sampleCount); % Report that all samples were collected.
-
-figure; % Open a new plot window.
-plot(appliedVoltage, sensedVoltage, "-o", "LineWidth", 1.5); % Plot sensed voltage against applied voltage.
-grid on; % Show a grid to make voltage values easier to read.
-xlabel("Applied Voltage (V)"); % Label the horizontal axis.
-ylabel("Sensed Voltage (V)"); % Label the vertical axis.
-title("Sensed Voltage vs. Applied Voltage"); % Describe the plotted relationship.
-axis tight; % Adjust the axes limits to fit the data tightly.
-
+% extracting vth and kn from the ID vs VGS 
 % only works in saturation region because sqrt(id) = sqrt(kn/2) * (Vgs - Vth) => y = mx + b
-% sqrt(sensed) vs applied voltage
-figure; % Open a new plot window for the square root of sensed voltage.
-plot(appliedVoltage, sqrt(sensedVoltage), "-o", "LineWidth", 1.5); % Plot sqrt(sensed) against applied voltage.
-grid on; % Show a grid to make voltage values easier to read.
-xlabel("Applied Voltage (V)"); % Label the horizontal axis.
-ylabel("sqrt(Sensed Voltage) (V^0.5)"); % Label the vertical axis.
-title("sqrt(Sensed Voltage) vs. Applied Voltage"); % Describe the plotted relationship.
-axis tight; % Adjust the axes limits to fit the data tightly.
+% need a way to filter out pairs that are not in saturation region aka, if id < 0.01, then it is not in saturation region.
+for i = 1:length(ID_VGS)
+	if ID_VGS(i) < 0.01
+		ID_VGS(i) = NaN;
+		VGS(i) = NaN;
+	end
+end
 
-% calculate Vth (threshold voltage) using the x-intercept of the fitted line
-p = polyfit(appliedVoltage, sqrt(sensedVoltage), 1); % Fit a first-order polynomial (linear fit) to the square root of the sensed voltage.
-% values return from p are the slope and y = mx + b line coefficients
-% p(1) is the slope (m) and p(2) is the y-intercept (b) of the fitted line.
-hold on; % Keep the current plot and add the fitted line.
-plot(appliedVoltage, polyval(p, appliedVoltage), "r--", "LineWidth", 1.5); % Plot the fitted line in red.
-legend("Measured Data", "Linear Fit"); % Add a legend to distinguish the data and fit.
-fprintf("Fitted line coefficients: slope = %.3f, y-intercept = %.3f\n", p(1), p(2)); % Print the fitted line coefficients.
+p = polyfit(VGS, sqrt(ID_VGS), 1); 
+vth = -p(2)/p(1); % calculate the x-intercept of the fitted line. Which is also the voltage threshold
+kn = 2 * p(1)^2; % calculate the transconductance parameter (kn) using the slope of the fitted line.
 
-xintercept = -p(2)/p(1); % Calculate the x-intercept of the fitted line. Which is also the voltage threshold
-fprintf("X-intercept of the fitted line: %.3f V\n", xintercept); % Print the x-intercept.
-% 1. Define your two vectors (must be column vectors or same length)
+% extracting lambda from the ID vs VDS
+% VGS is fixed at VGS_BIAS, so we can use that to filter out pairs that are not in saturation region. If VDS < VGS_BIAS - vth, then it is not in saturation region.
+for i = 1:length(ID_VDS)
+	if VDS(i) < VGS_BIAS - vth
+		ID_VDS(i) = NaN;
+		VDS(i) = NaN;
+	end
+end
+% calculate lambda using the slope of the fitted line
+p2 = polyfit(VDS, ID_VDS, 1); 
+lambda = p2(1); % lambda is the slope of the fitted line
+
+% gm and ro are dynamic parameters, meaning as the bias conditions change, so do these parameters. we can later prompt the user to enter the bias conditions and then calculate gm and ro based on those conditions. 
 
 
-% 2. Combine them side-by-side into a matrix
-tableData = [appliedVoltage.', sensedVoltage.'];
-
-% 3. Create a figure window
-fig = figure('Position', [100, 100, 400, 300]);
-
-% 4. Create the uitable component on the figure
-uit = uitable(fig, 'Data', tableData, ...
-                   'ColumnName', {'Applied Voltage (V)', 'Sensed Voltage (V)'}, ...
-                   'Position', [50, 50, 300, 200]);
+%%
