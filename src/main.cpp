@@ -11,7 +11,7 @@ const uint16_t VG_ADC = A3;
 Adafruit_MCP4725 VD_DAC;
 
 // Calibration constants
-const float VCC = 5.042f;
+const float VCC = 5.121f;
 const float INA213_GAIN = 50.02f;
 const float DRAIN_GAIN = 2.01133f;
 

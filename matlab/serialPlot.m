@@ -2,7 +2,7 @@
 clear; clc; close all;
 
 % SERIAL INITIALIZATION
-ARDUINO = serialport("COM6",115200); %%Arduino serial port and baud rate
+ARDUINO = serialport("COM3",115200); %%Arduino serial port and baud rate
 ARDUINO.Timeout = 60;
 configureTerminator(ARDUINO,"LF");
 pause(2);
@@ -104,60 +104,112 @@ save('MOSFET_Characterization.mat', ...
 
 disp("Saved MOSFET_Characterization.mat in the current MATLAB folder.");
 
-% GENERATE ID VS VGS PLOT
+% plot ID vs VGS
 figure;
-plot(VGS,ID_VGS,'r.','LineWidth',1);
+plot(VGS, ID_VGS * 1000, 'r-o', 'LineWidth', 1.5);
 grid on;
-box off;
-xlabel('V_{GS} (V)','FontSize',13,'FontWeight','bold');
-ylabel('I_D (A)','FontSize',13,'FontWeight','bold');
-title(sprintf('I_D vs V_{GS} @ V_{DS} = %.2f V',VDS_BIAS), ...
-    'FontSize',14,'FontWeight','bold');
-legend('I_D(V_{GS})','FontSize',13,'FontWeight','bold');
+xlabel('V_{GS} (V)');
+ylabel('I_D (mA)');
+title('I_D versus V_{GS}, V_{DS} = 10 V');
 xlim([0 5]);
-ylim([0 0.11]);
+ylim([0 100]);
 
-% GENERATE ID VS VDS PLOT
+% plot ID vs VDS
 figure;
-plot(VDS,ID_VDS,'b.','LineWidth',1);
+plot(VDS, ID_VDS * 1000, 'b-o', 'LineWidth', 1.5);
 grid on;
-box off;
-xlabel('V_{DS} (V)','FontSize',13,'FontWeight','bold');
-ylabel('I_D (A)','FontSize',13,'FontWeight','bold');
-title(sprintf('I_D vs V_{DS} @ V_{GS} = %.2f V',VGS_BIAS), ...
-    'FontSize',14,'FontWeight','bold');
-legend('I_D(V_{DS})','FontSize',13,'FontWeight','bold');
+xlabel('V_{DS} (V)');
+ylabel('I_D (mA)');
+title('I_D versus V_{DS}, V_{GS} = 5 V');
 xlim([0 10]);
-ylim([0 0.11]);
+ylim([0 115]);
 
-
-% extracting vth and kn from the ID vs VGS 
-% only works in saturation region because sqrt(id) = sqrt(kn/2) * (Vgs - Vth) => y = mx + b
-% need a way to filter out pairs that are not in saturation region aka, if id < 0.01, then it is not in saturation region.
+% only works in saturation region because sqrt(id) = sqrt(kn/2) * (VGS - Vth) => y = mx + b
+% need a way to filter out pairs that are not in saturation region aka, if ID < 0.01, then it is not in saturation region.
 for i = 1:length(ID_VGS)
-	if ID_VGS(i) < 0.01
+	if ID_VGS(i) < 0.001
 		ID_VGS(i) = NaN;
 		VGS(i) = NaN;
 	end
 end
 
-p = polyfit(VGS, sqrt(ID_VGS), 1); 
-vth = -p(2)/p(1); % calculate the x-intercept of the fitted line. Which is also the voltage threshold
-kn = 2 * p(1)^2; % calculate the transconductance parameter (kn) using the slope of the fitted line.
+VGS_sat = VGS(isfinite(VGS));
+ID_VGS_sat = ID_VGS(isfinite(ID_VGS));
 
-% extracting lambda from the ID vs VDS
+% to extract gm, we use ID vs VGS data
+p = polyfit(VGS_sat, ID_VGS_sat, 1);
+gm = p(1); 
+
+% to extract vth and kn, we use sqrt(ID) vs VGS data
+p1 = polyfit(VGS_sat, sqrt(ID_VGS_sat), 1);
+vth = -p1(2)/p1(1);
+
+
+
+% extracting ro, lambda from the ID vs VDS
 % VGS is fixed at VGS_BIAS, so we can use that to filter out pairs that are not in saturation region. If VDS < VGS_BIAS - vth, then it is not in saturation region.
+
 for i = 1:length(ID_VDS)
 	if VDS(i) < VGS_BIAS - vth
 		ID_VDS(i) = NaN;
 		VDS(i) = NaN;
 	end
 end
-% calculate lambda using the slope of the fitted line
-p2 = polyfit(VDS, ID_VDS, 1); 
-lambda = p2(1); % lambda is the slope of the fitted line
 
-% gm and ro are dynamic parameters, meaning as the bias conditions change, so do these parameters. we can later prompt the user to enter the bias conditions and then calculate gm and ro based on those conditions. 
+VDS_sat = VDS(isfinite(VDS));
+ID_VDS_sat = ID_VDS(isfinite(ID_VDS));
+
+p2 = polyfit(VDS_sat, ID_VDS_sat, 1); 
+ro = 1 / p2(1); 
+lambda = p2(1) / p2(2); 
+
+% calculating kn using full square law
+kn = (2 * p1(1)^2) / (1 + lambda * VDS_BIAS);
 
 
-%%
+% filtered plot of ID vs VGS
+figure;
+plot(VGS, ID_VGS * 1000, 'r-o', 'LineWidth', 1.5);
+grid on;
+xlabel('V_{GS} (V)');
+ylabel('I_D (mA)');
+title('Extracted Saturation Region for I_D versus V_{GS}, V_{DS} = 10 V');
+xlim([0 5]);
+ylim([0 100]);
+
+% filtered plot ID vs VDS
+figure;
+plot(VDS, ID_VDS * 1000, 'b-o', 'LineWidth', 1.5);
+grid on;
+xlabel('V_{DS} (V)');
+ylabel('I_D (mA)');
+title('Extracted Saturation Region for I_D versus V_{DS}, V_{GS} = 5 V');
+xlim([0 10]);
+ylim([0 115]);
+hold on
+
+disp("VG_BIAS: " + VGS_BIAS + " V")
+disp("VD_BIAS: " + VDS_BIAS + " V")
+disp("Vth: " + vth + " V")
+disp("kn:  " + kn + " A/V^2")
+disp("gm: " + gm + " S")
+disp("lambda: " + lambda + " V^-1")
+disp("ro: " + ro + " ohm")
+
+% checking the accuracy of our extraction method using the parameters
+ID_model = zeros(size(VDS_sat));
+
+for i = 1:length(VDS_sat)
+    ID_model(i) = (kn / 2) * (VGS_BIAS - vth)^2 * (1 + lambda * VDS_sat(i));
+end
+
+% overlay ID_model vs VDS_sat with ID_VDS graph
+
+plot(VDS_sat, ID_model * 1000, 'g-o', 'LineWidth', 1.5);
+grid on;
+xlabel('V_{DS} (V)');
+ylabel('I_D (mA)');
+title('Reconstruction of I_D versus V_{DS}, V_{GS} = 5 V using calculated parameters');
+xlim([0 10]);
+ylim([0 115]);
+hold off
