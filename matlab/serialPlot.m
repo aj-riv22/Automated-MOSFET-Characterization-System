@@ -1,8 +1,7 @@
-
 clear; clc; close all;
 
 % SERIAL INITIALIZATION
-ARDUINO = serialport("COM3",115200); %%Arduino serial port and baud rate
+ARDUINO = serialport("COM6",115200); %%Arduino serial port and baud rate
 ARDUINO.Timeout = 60;
 configureTerminator(ARDUINO,"LF");
 pause(2);
@@ -104,112 +103,278 @@ save('MOSFET_Characterization.mat', ...
 
 disp("Saved MOSFET_Characterization.mat in the current MATLAB folder.");
 
-% plot ID vs VGS
+%% GENERATE ID VS VGS PLOT
 figure;
-plot(VGS, ID_VGS * 1000, 'r-o', 'LineWidth', 1.5);
+plot(VGS,ID_VGS,'r.','LineWidth',1,'MarkerSize',8);
 grid on;
-xlabel('V_{GS} (V)');
-ylabel('I_D (mA)');
-title('I_D versus V_{GS}, V_{DS} = 10 V');
-xlim([0 5]);
-ylim([0 100]);
+box off;
+xlabel('V_{GS} (V)','FontSize',13,'FontWeight','bold');
+ylabel('I_D (A)','FontSize',13,'FontWeight','bold');
+title(sprintf('I_D vs V_{GS} @ V_{DS} = %.2f V Experimental Data',VDS_BIAS), ...
+    'FontSize',14,'FontWeight','bold');
+legend('I_D(V_{GS})','FontSize',13,'FontWeight','bold','Location','best');
+xlim([min(VGS) max(VGS)]);
+ylim([min(ID_VGS) max(ID_VGS)]);
 
-% plot ID vs VDS
+%% GENERATE ID VS VDS PLOT
 figure;
-plot(VDS, ID_VDS * 1000, 'b-o', 'LineWidth', 1.5);
+plot(VDS,ID_VDS,'b.','LineWidth',1,'MarkerSize',8);
 grid on;
-xlabel('V_{DS} (V)');
-ylabel('I_D (mA)');
-title('I_D versus V_{DS}, V_{GS} = 5 V');
-xlim([0 10]);
-ylim([0 115]);
+box off;
+xlabel('V_{DS} (V)','FontSize',13,'FontWeight','bold');
+ylabel('I_D (A)','FontSize',13,'FontWeight','bold');
+title(sprintf('I_D vs V_{DS} @ V_{GS} = %.2f V Experimental Data',VGS_BIAS),'FontSize',14,'FontWeight','bold');
+legend('I_D(V_{DS})','FontSize',13,'FontWeight','bold','Location','best');
+xlim([min(VDS) max(VDS)]);
+ylim([min(ID_VDS) max(ID_VDS)]);
 
-% only works in saturation region because sqrt(id) = sqrt(kn/2) * (VGS - Vth) => y = mx + b
-% need a way to filter out pairs that are not in saturation region aka, if ID < 0.01, then it is not in saturation region.
-for i = 1:length(ID_VGS)
-	if ID_VGS(i) < 0.001
-		ID_VGS(i) = NaN;
-		VGS(i) = NaN;
-	end
+%% PARAMETER EXTRACTION %%
+%% VT Extraction %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+ID_VGS_MIN = 5E-3; % Beginning of square law model. Will determine VT accuracy
+VALID_INDEX = (ID_VGS > ID_VGS_MIN); % Logical array is returned
+VGS_SATURATION = VGS(VALID_INDEX); % Only logical values of 1 are used
+ID_VGS_SATURATION = ID_VGS(VALID_INDEX);
+
+% 1st degree polynomial y=mx+b fit applied to sqrt(ID(VGS)) equation
+SQRT_ID_VGS_SATURATION_COEFFICIENTS = polyfit(VGS_SATURATION,sqrt(ID_VGS_SATURATION),1);
+mGS = SQRT_ID_VGS_SATURATION_COEFFICIENTS(1); % Slope
+bGS = SQRT_ID_VGS_SATURATION_COEFFICIENTS(2); % Y-intercept
+Vthreshold = -bGS/mGS;
+figure;
+plot(VGS_SATURATION,sqrt(ID_VGS_SATURATION),'r.','MarkerSize',10);
+hold on;
+
+VGS_FIT = linspace(Vthreshold,max(VGS_SATURATION),1000);
+SQRT_ID_FIT = polyval(SQRT_ID_VGS_SATURATION_COEFFICIENTS,VGS_FIT);
+plot(VGS_FIT,SQRT_ID_FIT,'b-','LineWidth',1);
+xline(Vthreshold,'--k','V_T');
+grid on;
+box off;
+xlabel('V_{GS} (V)','FontSize',13,'FontWeight','bold');
+ylabel('\surd{I_D}','FontSize',13,'FontWeight','bold');
+title('\surd{I_D} vs V_{GS}', 'FontSize', 14, 'FontWeight', 'bold');
+legend('Experimental Data','Linear Fit','V_T','Location','best','FontSize',13,'FontWeight','bold');
+fprintf('Vt = %.4f V\n',Vthreshold);
+xlim([min(VGS),max(VGS_SATURATION)]);
+ylim([0,max(sqrt(ID_VGS_SATURATION))]);
+
+
+%%LAMBDA Extraction%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+VDS_MIN = VGS_BIAS - Vthreshold+0.5; % 0.5V margin
+VALID_INDEX_2 = (VDS > VDS_MIN); %Logical array is returned
+VDS_SATURATION = VDS(VALID_INDEX_2); %Only logical values of 1 are used
+ID_VDS_SATURATION = ID_VDS(VALID_INDEX_2);
+ID_VDS_LINE_COEFFICIENTS = polyfit(VDS_SATURATION,ID_VDS_SATURATION,1);
+mDS = ID_VDS_LINE_COEFFICIENTS(1);
+bDS = ID_VDS_LINE_COEFFICIENTS(2);
+Lambda = mDS/bDS;
+ro=1/mDS; %General ro
+
+figure;
+plot(VDS,ID_VDS,'r.','LineWidth',1);
+hold on;
+VDS_FIT = linspace(VDS_MIN,max(VDS),1000);
+ID_VDS_FIT = polyval(ID_VDS_LINE_COEFFICIENTS,VDS_FIT);
+plot(VDS_FIT,ID_VDS_FIT,'b-','LineWidth',1);
+xlabel('V_{DS} (V)','FontSize',13,'FontWeight','bold');
+ylabel('I_D (A)','FontSize',13,'FontWeight','bold');
+legend('Experimental Data','Linear Fit','Location','best','FontSize',13,'FontWeight','bold');
+grid on;
+box off;
+ylim([0,max(ID_VDS_SATURATION)]);
+title('I_{D} vs V_{DS} Linear Fit', 'FontSize', 14, 'FontWeight', 'bold');
+fprintf('Lambda = %.6f 1/V\n',Lambda);
+fprintf('ro = %.2f Ohms\n', ro);
+%fprintf('ro = %.6f Ohms\n',ro);
+
+%%KN %%EXTRACTION%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+Kn = 2*mGS^2/(1+Lambda*VDS_BIAS);
+fprintf('Kn = %.6f A/V^2\n', Kn);
+
+%%gm EXTRACTION%%%%
+Gm = 2*mGS*(VGS_BIAS*mGS+bGS); %Using definition 
+fprintf('gm (Definition) = %.6f S\n',Gm);
+
+gm = gradient(ID_VGS_SATURATION, VGS_SATURATION);% Calculate experimental Transconductance
+gm_BIAS = interp1(VGS_SATURATION, gm, VGS_BIAS, 'linear');% Extract gm at VGS_BIAS
+figure;
+plot(VGS_SATURATION, gm, 'r-', 'LineWidth', 1);
+hold on;
+plot(VGS_BIAS, gm_BIAS, 'bo', 'MarkerSize', 4, 'MarkerFaceColor', 'b');% Mark the operating point
+grid on;
+box off;
+xlabel('V_{GS} (V)','FontSize',13,'FontWeight','bold');
+ylabel('g_m (S)','FontSize',13,'FontWeight','bold');
+title('MOSFET gm Gradient Extraction');
+legend('Experimental g_m', 'Operating Point','Location','best','FontSize',13,'FontWeight','bold');
+fprintf('gm (Gradient) = %.6f S\n',gm_BIAS);
+
+
+
+
+
+%% RECONSTRUCT SQUARE LAW MODEL VS EXPERIMENTAL DATA %%%%%%%%%%%%%%%%%%%%%
+%% ID VS VGS @ CONSTANT VDS %%%%%%%%%%%%%%%%%%%%%%%
+
+VGS_MODEL = linspace(min(VGS), max(VGS), 1000);
+
+% Select saturation region
+VALID_VGS = (VGS_MODEL > Vthreshold) & (VDS_BIAS >= VGS_MODEL - Vthreshold);
+VGS_MODEL_SAT = VGS_MODEL(VALID_VGS);
+
+% Square law model in saturation
+ID_VGS_MODEL = (Kn/2)*(VGS_MODEL_SAT - Vthreshold).^2*(1 + Lambda*VDS_BIAS);
+
+% Create NEW figure
+figure;
+plot(VGS, ID_VGS, 'r.', 'LineWidth', 1,'MarkerSize',8);
+hold on;
+plot(VGS_MODEL_SAT, ID_VGS_MODEL, 'b-', 'LineWidth', 1.5);
+grid on;
+box off;
+xlabel('V_{GS} (V)','FontSize',13,'FontWeight','bold');
+ylabel('I_D (A)','FontSize',13,'FontWeight','bold');
+title(sprintf('I_D vs V_{GS} @ V_{DS} = %.2f V Square Law Reconstruction',VDS_BIAS),'FontSize',14,'FontWeight','bold');
+legend('Experimental Data','Square Law Model','FontSize',13,'FontWeight','bold','Location','best');
+xlim([Vthreshold-0.5 max(VGS_MODEL_SAT)]);
+ylim([0 max(ID_VGS_MODEL)]);
+
+
+%% ID VS VDS @ CONSTANT VGS %%%%%%%%%%%%%%%%%%%%%%%
+VDS_MODEL = linspace(min(VDS), max(VDS), 1000);
+
+% Select saturation region
+VALID_VDS = (VDS_MODEL >= VGS_BIAS - Vthreshold) & (VGS_BIAS > Vthreshold);
+VDS_MODEL_SAT = VDS_MODEL(VALID_VDS);
+
+% Square law model in saturation
+ID_VDS_MODEL = (Kn/2)*(VGS_BIAS - Vthreshold)^2*(1 + Lambda*VDS_MODEL_SAT);
+
+% Create NEW figure
+figure;
+plot(VDS, ID_VDS, 'b.', 'LineWidth', 1);
+hold on;
+plot(VDS_MODEL_SAT, ID_VDS_MODEL, 'r.', 'LineWidth', 1.5);
+grid on;
+box off;
+xlabel('V_{DS} (V)','FontSize',13,'FontWeight','bold');
+ylabel('I_D (A)','FontSize',13,'FontWeight','bold');
+title(sprintf('I_D vs V_{DS} @ V_{GS} = %.2f V Square Law Reconstruction',VGS_BIAS),'FontSize',14,'FontWeight','bold');
+legend('Experimental Data','Square Law Model','FontSize',13,'FontWeight','bold','Location','best');
+%xlim([0 max(VDS_MODEL_SAT)]);
+%ylim([0 max(ID_VDS_MODEL)]);
+
+%% GM EXTRACTION USING LOCAL 2ND ORDER POLYNOMIAL FIT %%%%%%%%%%%%%%%%
+% Compare gradient method with quadratic polynomial derivative
+% Local fitting window: +/- 300 mV around VGS_BIAS
+
+VGS_OP = VGS_BIAS;
+VGS_WINDOW = 0.5;  % Volts
+
+% Select experimental data within +/- 300 mV of operating point
+VALID_LOCAL = (VGS_SATURATION >= VGS_OP - VGS_WINDOW) & ...
+              (VGS_SATURATION <= VGS_OP + VGS_WINDOW);
+
+VGS_LOCAL = VGS_SATURATION(VALID_LOCAL);
+ID_LOCAL = ID_VGS_SATURATION(VALID_LOCAL);
+
+% Verify sufficient data points
+if numel(unique(VGS_LOCAL)) < 3
+    error('Not enough unique VGS points within +/- 300 mV for quadratic fit.');
 end
 
-VGS_sat = VGS(isfinite(VGS));
-ID_VGS_sat = ID_VGS(isfinite(ID_VGS));
+% Fit second-degree polynomial: ID = a*VGS^2 + b*VGS + c
+P2 = polyfit(VGS_LOCAL, ID_LOCAL, 2);
 
-% to extract gm, we use ID vs VGS data
-p = polyfit(VGS_sat, ID_VGS_sat, 1);
-gm = p(1); 
+% Differentiate polynomial: gm = 2*a*VGS + b
+P2_DERIVATIVE = polyder(P2);
 
-% to extract vth and kn, we use sqrt(ID) vs VGS data
-p1 = polyfit(VGS_sat, sqrt(ID_VGS_sat), 1);
-vth = -p1(2)/p1(1);
+% Evaluate derivative at operating point
+gm_POLYFIT = polyval(P2_DERIVATIVE, VGS_OP);
 
+% Existing gradient-based gm from Code 1
+gm_GRADIENT = gm_BIAS;
+fprintf('gm (Polynomial Fit):%.6f S\n', gm_POLYFIT);
 
+%% FIGURE 1: LOCAL QUADRATIC FIT AND TANGENT AT OPERATING POINT %%%%%%%%
+VGS_FIT_LOCAL = linspace(min(VGS_LOCAL), max(VGS_LOCAL), 500);
 
-% extracting ro, lambda from the ID vs VDS
-% VGS is fixed at VGS_BIAS, so we can use that to filter out pairs that are not in saturation region. If VDS < VGS_BIAS - vth, then it is not in saturation region.
+% Evaluate fitted ID curve
+ID_FIT_LOCAL = polyval(P2, VGS_FIT_LOCAL);
 
-for i = 1:length(ID_VDS)
-	if VDS(i) < VGS_BIAS - vth
-		ID_VDS(i) = NaN;
-		VDS(i) = NaN;
-	end
+% Calculate fitted ID at operating point
+ID_OP = polyval(P2, VGS_OP);
+
+% Tangent line using extracted gm
+ID_TANGENT = ID_OP + gm_POLYFIT * (VGS_FIT_LOCAL - VGS_OP);
+
+figure;
+plot(VGS_LOCAL, ID_LOCAL*1000, 'ro');
+hold on;
+
+plot(VGS_FIT_LOCAL, ID_FIT_LOCAL*1000, 'b-','LineWidth', 1);
+plot(VGS_FIT_LOCAL, ID_TANGENT*1000, 'g--','LineWidth', 1);
+plot(VGS_OP, ID_OP*1000, 'ko','MarkerSize', 4, 'MarkerFaceColor', 'k');
+xline(VGS_OP, 'k:', 'VGS Operating Point');
+grid on;
+box off;
+xlabel('V_{GS} (V)', 'FontSize', 13, 'FontWeight', 'bold');
+ylabel('I_D (mA)', 'FontSize', 13, 'FontWeight', 'bold');
+title('Local Quadratic Fit and Tangent at Operating Point for g_m Extraction', ...
+    'FontSize', 14, 'FontWeight', 'bold');
+legend('Experimental Data','2nd Order Polynomial Fit','Tangent at Operating Point', ...
+       'Operating Point', ...
+       'Location', 'best','FontSize',13,'FontWeight','bold');
+fprintf('gm = %.6f*VGS + %.6f\n', P2_DERIVATIVE(1), P2_DERIVATIVE(2));
+
+%% FIGURE 2: GRADIENT VS POLYNOMIAL GM COMPARISON %%%%%%%%%%%%%%%%%%%%%%
+% Evaluate polynomial derivative across local VGS range
+gm_POLYFIT_CURVE = polyval(P2_DERIVATIVE, VGS_FIT_LOCAL);
+
+% Extract gradient gm values within local window
+gm_LOCAL_GRADIENT = gm(VALID_LOCAL);
+
+figure;
+
+plot(VGS_LOCAL, gm_LOCAL_GRADIENT*1000, 'r.-','LineWidth', 1, 'MarkerSize', 4);
+hold on;
+plot(VGS_FIT_LOCAL, gm_POLYFIT_CURVE*1000, 'b-','LineWidth', 1);
+
+% Mark both gm values at operating point
+plot(VGS_OP, gm_GRADIENT*1000, 'ro','MarkerSize', 4, 'MarkerFaceColor', 'r');
+plot(VGS_OP, gm_POLYFIT*1000, 'bo','MarkerSize', 4, 'MarkerFaceColor', 'b');
+xline(VGS_OP, 'k--', 'VGS Operating Point');
+grid on;
+box off;
+xlabel('V_{GS} (V)', 'FontSize', 13, 'FontWeight', 'bold');
+ylabel('g_m (mS)', 'FontSize', 13, 'FontWeight', 'bold');
+title('Transconductance: Gradient vs 2nd Order Polynomial', ...
+    'FontSize', 14, 'FontWeight', 'bold');
+legend('Experimental Gradient','Quadratic Polynomial Derivative', 'Gradient gm at OP', ...
+       'Polyfit gm at OP','Location', 'best','FontSize',13,'FontWeight','bold');
+
+%% PRINT GENERAL LTSPICE MODEL (NO LIBRARY FILE NEEDED)
+% Use only GLOBAL extractions: Vthreshold, Kn, Lambda, ro, Gm, gm_BIAS.
+% The local quadratic polynomial fit is NOT used for this model.
+%
+% LEVEL=1, with W/L=1, matches the saturation equation:
+% ID = (Kn/2)*(VGS-Vthreshold)^2*(1+Lambda*VDS).
+% ro and gm are bias-dependent reference results, not LEVEL=1 coefficients.
+% Do not add a separate ro resistor: LAMBDA models channel-length modulation.
+
+LTSPICE_MODEL_NAME = 'LAB_NMOS';
+if any(~isfinite([Vthreshold, Kn, Lambda])) || Kn <= 0
+    error('Invalid general VT, Kn, or Lambda; cannot print the LTspice model.');
+end
+if Lambda < 0
+    warning('Extracted Lambda is negative. Check the VDS fit and sign conventions.');
+end
+if isfinite(ro) && ro <= 0
+    warning('Extracted general ro is non-positive. Check the VDS fit.');
 end
 
-VDS_sat = VDS(isfinite(VDS));
-ID_VDS_sat = ID_VDS(isfinite(ID_VDS));
-
-p2 = polyfit(VDS_sat, ID_VDS_sat, 1); 
-ro = 1 / p2(1); 
-lambda = p2(1) / p2(2); 
-
-% calculating kn using full square law
-kn = (2 * p1(1)^2) / (1 + lambda * VDS_BIAS);
-
-
-% filtered plot of ID vs VGS
-figure;
-plot(VGS, ID_VGS * 1000, 'r-o', 'LineWidth', 1.5);
-grid on;
-xlabel('V_{GS} (V)');
-ylabel('I_D (mA)');
-title('Extracted Saturation Region for I_D versus V_{GS}, V_{DS} = 10 V');
-xlim([0 5]);
-ylim([0 100]);
-
-% filtered plot ID vs VDS
-figure;
-plot(VDS, ID_VDS * 1000, 'b-o', 'LineWidth', 1.5);
-grid on;
-xlabel('V_{DS} (V)');
-ylabel('I_D (mA)');
-title('Extracted Saturation Region for I_D versus V_{DS}, V_{GS} = 5 V');
-xlim([0 10]);
-ylim([0 115]);
-hold on
-
-disp("VG_BIAS: " + VGS_BIAS + " V")
-disp("VD_BIAS: " + VDS_BIAS + " V")
-disp("Vth: " + vth + " V")
-disp("kn:  " + kn + " A/V^2")
-disp("gm: " + gm + " S")
-disp("lambda: " + lambda + " V^-1")
-disp("ro: " + ro + " ohm")
-
-% checking the accuracy of our extraction method using the parameters
-ID_model = zeros(size(VDS_sat));
-
-for i = 1:length(VDS_sat)
-    ID_model(i) = (kn / 2) * (VGS_BIAS - vth)^2 * (1 + lambda * VDS_sat(i));
-end
-
-% overlay ID_model vs VDS_sat with ID_VDS graph
-
-plot(VDS_sat, ID_model * 1000, 'g-o', 'LineWidth', 1.5);
-grid on;
-xlabel('V_{DS} (V)');
-ylabel('I_D (mA)');
-title('Reconstruction of I_D versus V_{DS}, V_{GS} = 5 V using calculated parameters');
-xlim([0 10]);
-ylim([0 115]);
-hold off
+fprintf('\n==============================================================\n');
+fprintf('COPY THE FOLLOWING LINES INTO AN LTSPICE SPICE DIRECTIVE:\n');
+fprintf('==============================================================\n');
+fprintf('.model %s NMOS (LEVEL=1 VTO=%.15g KP=%.15g LAMBDA=%.15g GAMMA=0)\n', ...
+    LTSPICE_MODEL_NAME, Vthreshold, Kn, Lambda);
